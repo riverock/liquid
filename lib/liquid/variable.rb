@@ -86,22 +86,37 @@ module Liquid
         context.invoke(filter_name, output, *filter_args)
       end
 
-      obj = context.apply_global_filter(obj)
-      taint_check(context, obj)
-      obj
+      context.apply_global_filter(obj)
     end
 
     def render_to_output_buffer(context, output)
       obj = render(context)
 
+      if output.nil?
+        output = +''
+      elsif output.frozen?
+        raise LiquidError, "Cannot mutate frozen output buffer"
+      end
+
       if obj.is_a?(Array)
         output << obj.join
-      elsif obj.nil?
-      else
+      elsif obj.kind_of?(Hash)
         output << obj.to_s
+      elsif obj.nil?
+        # do nothing
+      elsif obj.kind_of?(String)
+        output << obj
+      else
+        output << obj.try(:to_s) || ""
       end
 
       output
+    rescue Encoding::CompatibilityError => e
+      if obj.kind_of?(String)
+        output.force_encoding('UTF-8') << obj
+      else
+        raise e
+      end
     end
 
     def disabled?(_context)
@@ -140,25 +155,6 @@ module Liquid
         parsed_args << parsed_kwargs
       end
       parsed_args
-    end
-
-    def taint_check(context, obj)
-      return unless obj.tainted?
-      return if Template.taint_mode == :lax
-
-      @markup =~ QuotedFragment
-      name = Regexp.last_match(0)
-
-      error = TaintedError.new("variable '#{name}' is tainted and was not escaped")
-      error.line_number = line_number
-      error.template_name = context.template_name
-
-      case Template.taint_mode
-      when :warn
-        context.warnings << error
-      when :error
-        raise error
-      end
     end
 
     class ParseTreeVisitor < Liquid::ParseTreeVisitor
